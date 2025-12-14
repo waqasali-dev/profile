@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Triple Pendulum - Physics Simulation</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+        }
+
+        #canvas {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+
+        .info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 14px;
+            background: rgba(0, 0, 0, 0.3);
+            padding: 15px;
+            border-radius: 8px;
+            backdrop-filter: blur(10px);
+        }
+
+        .info h2 {
+            margin-bottom: 10px;
+            font-size: 18px;
+            color: #fff;
+        }
+
+        .info p {
+            margin: 5px 0;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="info">
+        <h2>Triple Pendulum Simulation</h2>
+        <p>Physics-based animation using Runge-Kutta integration</p>
+        <p>Trails show the path of each junction point</p>
+    </div>
+    <canvas id="canvas"></canvas>
+
+    <script>
+        // Canvas setup
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Set canvas size
+        const setCanvasSize = () => {
+            canvas.width = Math.min(window.innerWidth - 40, 1200);
+            canvas.height = Math.min(window.innerHeight - 40, 800);
+        };
+        setCanvasSize();
+        window.addEventListener('resize', setCanvasSize);
+
+        // Physics constants
+        const G = 9.81; // Gravity acceleration (m/s²)
+        
+        // Triple pendulum parameters
+        const pendulum = {
+            // Masses (kg)
+            m1: 10,
+            m2: 10,
+            m3: 10,
+            
+            // Rod lengths (pixels, representing meters)
+            L1: 150,
+            L2: 150,
+            L3: 150,
+            
+            // Initial angles (radians) - starting position
+            theta1: Math.PI / 2,
+            theta2: Math.PI / 2 + 0.1,
+            theta3: Math.PI / 2 + 0.2,
+            
+            // Initial angular velocities (rad/s)
+            omega1: 0,
+            omega2: 0,
+            omega3: 0
+        };
+
+        // Origin point (top of first pendulum)
+        const origin = {
+            x: canvas.width / 2,
+            y: 100
+        };
+
+        // Trail storage for each junction point
+        const trails = {
+            bob1: [], // End of first segment
+            bob2: [], // End of second segment
+            bob3: []  // End of third segment
+        };
+
+        const MAX_TRAIL_LENGTH = 1000;
+
+        // Calculate the derivatives for the triple pendulum system
+        // Using the Lagrangian equations of motion
+        function derivatives(theta1, omega1, theta2, omega2, theta3, omega3) {
+            const { m1, m2, m3, L1, L2, L3 } = pendulum;
+            
+            // Angle differences
+            const delta12 = theta1 - theta2;
+            const delta13 = theta1 - theta3;
+            const delta23 = theta2 - theta3;
+            
+            // Mass sums
+            const M = m1 + m2 + m3;
+            
+            // Denominator terms for angular accelerations
+            const den1 = (M * L1) - (m2 + m3) * L1 * Math.cos(delta12) * Math.cos(delta12) 
+                        - m3 * L1 * Math.cos(delta13) * Math.cos(delta13);
+            
+            const den2 = (m2 + m3) * L2 - (m2 + m3) * L2 * Math.cos(delta12) * Math.cos(delta12)
+                        - m3 * L2 * Math.cos(delta23) * Math.cos(delta23);
+            
+            const den3 = m3 * L3 - m3 * L3 * Math.cos(delta13) * Math.cos(delta13)
+                        - m3 * L3 * Math.cos(delta23) * Math.cos(delta23);
+            
+            // Numerator terms for angular accelerations
+            // These are derived from the Euler-Lagrange equations for the triple pendulum
+            const num1 = -(m2 + m3) * G * L1 * Math.sin(theta1)
+                        - (m2 + m3) * L2 * omega2 * omega2 * Math.sin(delta12)
+                        - m3 * L3 * omega3 * omega3 * Math.sin(delta13)
+                        + (m2 + m3) * L1 * omega1 * omega1 * Math.sin(delta12) * Math.cos(delta12)
+                        + m3 * L1 * omega1 * omega1 * Math.sin(delta13) * Math.cos(delta13);
+            
+            const num2 = -(m2 + m3) * G * L2 * Math.sin(theta2)
+                        + (m2 + m3) * L1 * omega1 * omega1 * Math.sin(delta12)
+                        - m3 * L3 * omega3 * omega3 * Math.sin(delta23)
+                        + (m2 + m3) * L2 * omega2 * omega2 * Math.sin(delta12) * Math.cos(delta12)
+                        + m3 * L2 * omega2 * omega2 * Math.sin(delta23) * Math.cos(delta23);
+            
+            const num3 = -m3 * G * L3 * Math.sin(theta3)
+                        + m3 * L1 * omega1 * omega1 * Math.sin(delta13)
+                        + m3 * L2 * omega2 * omega2 * Math.sin(delta23)
+                        + m3 * L3 * omega3 * omega3 * Math.sin(delta13) * Math.cos(delta13)
+                        + m3 * L3 * omega3 * omega3 * Math.sin(delta23) * Math.cos(delta23);
+            
+            // Angular accelerations
+            const alpha1 = num1 / den1;
+            const alpha2 = num2 / den2;
+            const alpha3 = num3 / den3;
+            
+            return {
+                dTheta1: omega1,
+                dOmega1: alpha1,
+                dTheta2: omega2,
+                dOmega2: alpha2,
+                dTheta3: omega3,
+                dOmega3: alpha3
+            };
+        }
+
+        // Runge-Kutta 4th order integration method
+        // This provides accurate numerical integration of the differential equations
+        function rungeKutta4(dt) {
+            const { theta1, omega1, theta2, omega2, theta3, omega3 } = pendulum;
+            
+            // k1 values
+            const k1 = derivatives(theta1, omega1, theta2, omega2, theta3, omega3);
+            
+            // k2 values
+            const k2 = derivatives(
+                theta1 + 0.5 * dt * k1.dTheta1,
+                omega1 + 0.5 * dt * k1.dOmega1,
+                theta2 + 0.5 * dt * k1.dTheta2,
+                omega2 + 0.5 * dt * k1.dOmega2,
+                theta3 + 0.5 * dt * k1.dTheta3,
+                omega3 + 0.5 * dt * k1.dOmega3
+            );
+            
+            // k3 values
+            const k3 = derivatives(
+                theta1 + 0.5 * dt * k2.dTheta1,
+                omega1 + 0.5 * dt * k2.dOmega1,
+                theta2 + 0.5 * dt * k2.dTheta2,
+                omega2 + 0.5 * dt * k2.dOmega2,
+                theta3 + 0.5 * dt * k2.dTheta3,
+                omega3 + 0.5 * dt * k2.dOmega3
+            );
+            
+            // k4 values
+            const k4 = derivatives(
+                theta1 + dt * k3.dTheta1,
+                omega1 + dt * k3.dOmega1,
+                theta2 + dt * k3.dTheta2,
+                omega2 + dt * k3.dOmega2,
+                theta3 + dt * k3.dTheta3,
+                omega3 + dt * k3.dOmega3
+            );
+            
+            // Update state variables using weighted average of k values
+            pendulum.theta1 += (dt / 6) * (k1.dTheta1 + 2 * k2.dTheta1 + 2 * k3.dTheta1 + k4.dTheta1);
+            pendulum.omega1 += (dt / 6) * (k1.dOmega1 + 2 * k2.dOmega1 + 2 * k3.dOmega1 + k4.dOmega1);
+            
+            pendulum.theta2 += (dt / 6) * (k1.dTheta2 + 2 * k2.dTheta2 + 2 * k3.dTheta2 + k4.dTheta2);
+            pendulum.omega2 += (dt / 6) * (k1.dOmega2 + 2 * k2.dOmega2 + 2 * k3.dOmega2 + k4.dOmega2);
+            
+            pendulum.theta3 += (dt / 6) * (k1.dTheta3 + 2 * k2.dTheta3 + 2 * k3.dTheta3 + k4.dTheta3);
+            pendulum.omega3 += (dt / 6) * (k1.dOmega3 + 2 * k2.dOmega3 + 2 * k3.dOmega3 + k4.dOmega3);
+        }
+
+        // Calculate positions of all three bobs based on current angles
+        function calculatePositions() {
+            const { theta1, theta2, theta3, L1, L2, L3 } = pendulum;
+            
+            // First bob position
+            const x1 = origin.x + L1 * Math.sin(theta1);
+            const y1 = origin.y + L1 * Math.cos(theta1);
+            
+            // Second bob position (relative to first bob)
+            const x2 = x1 + L2 * Math.sin(theta2);
+            const y2 = y1 + L2 * Math.cos(theta2);
+            
+            // Third bob position (relative to second bob)
+            const x3 = x2 + L3 * Math.sin(theta3);
+            const y3 = y2 + L3 * Math.cos(theta3);
+            
+            return {
+                bob1: { x: x1, y: y1 },
+                bob2: { x: x2, y: y2 },
+                bob3: { x: x3, y: y3 }
+            };
+        }
+
+        // Update trail arrays with new positions
+        function updateTrails(positions) {
+            // Add new positions to trails
+            trails.bob1.push({ x: positions.bob1.x, y: positions.bob1.y });
+            trails.bob2.push({ x: positions.bob2.x, y: positions.bob2.y });
+            trails.bob3.push({ x: positions.bob3.x, y: positions.bob3.y });
+            
+            // Limit trail length for performance
+            if (trails.bob1.length > MAX_TRAIL_LENGTH) trails.bob1.shift();
+            if (trails.bob2.length > MAX_TRAIL_LENGTH) trails.bob2.shift();
+            if (trails.bob3.length > MAX_TRAIL_LENGTH) trails.bob3.shift();
+        }
+
+        // Draw the trails for each bob
+        function drawTrails() {
+            const drawTrail = (trail, color) => {
+                if (trail.length < 2) return;
+                
+                ctx.beginPath();
+                ctx.moveTo(trail[0].x, trail[0].y);
+                
+                for (let i = 1; i < trail.length; i++) {
+                    ctx.lineTo(trail[i].x, trail[i].y);
+                }
+                
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1;
+                ctx.globalAlpha = 0.6;
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+            };
+            
+            // Draw trails with different colors for each bob
+            drawTrail(trails.bob1, '#FF6B6B'); // Red for first bob
+            drawTrail(trails.bob2, '#4ECDC4'); // Cyan for second bob
+            drawTrail(trails.bob3, '#FFE66D'); // Yellow for third bob
+        }
+
+        // Draw the pendulum rods and bobs
+        function drawPendulum(positions) {
+            // Draw rods
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            
+            // First rod (origin to bob1)
+            ctx.beginPath();
+            ctx.moveTo(origin.x, origin.y);
+            ctx.lineTo(positions.bob1.x, positions.bob1.y);
+            ctx.stroke();
+            
+            // Second rod (bob1 to bob2)
+            ctx.beginPath();
+            ctx.moveTo(positions.bob1.x, positions.bob1.y);
+            ctx.lineTo(positions.bob2.x, positions.bob2.y);
+            ctx.stroke();
+            
+            // Third rod (bob2 to bob3)
+            ctx.beginPath();
+            ctx.moveTo(positions.bob2.x, positions.bob2.y);
+            ctx.lineTo(positions.bob3.x, positions.bob3.y);
+            ctx.stroke();
+            
+            // Draw origin point
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.arc(origin.x, origin.y, 6, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Draw bobs with matching trail colors
+            const drawBob = (pos, color, size) => {
+                // Outer glow
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = color;
+                
+                // Bob circle
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, size, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Inner highlight
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+                ctx.beginPath();
+                ctx.arc(pos.x - size/4, pos.y - size/4, size/3, 0, Math.PI * 2);
+                ctx.fill();
+            };
+            
+            drawBob(positions.bob1, '#FF6B6B', 12);
+            drawBob(positions.bob2, '#4ECDC4', 12);
+            drawBob(positions.bob3, '#FFE66D', 12);
+            
+            // Reset shadow
+            ctx.shadowBlur = 0;
+        }
+
+        // Main animation loop
+        function animate() {
+            // Clear canvas with slight fade for trail effect
+            ctx.fillStyle = 'rgba(15, 12, 41, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Perform multiple physics steps per frame for stability
+            const stepsPerFrame = 4;
+            const dt = 0.01; // Time step in seconds
+            
+            for (let i = 0; i < stepsPerFrame; i++) {
+                rungeKutta4(dt);
+            }
+            
+            // Calculate current positions
+            const positions = calculatePositions();
+            
+            // Update trails
+            updateTrails(positions);
+            
+            // Draw everything
+            drawTrails();
+            drawPendulum(positions);
+            
+            // Continue animation
+            requestAnimationFrame(animate);
+        }
+
+        // Start the animation when page loads
+        window.addEventListener('load', () => {
+            // Initial full clear
+            ctx.fillStyle = 'rgba(15, 12, 41, 1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Start animation
+            animate();
+        });
+    </script>
+</body>
+</html>
